@@ -1,0 +1,49 @@
+body{
+    background-color: rgb(117, 117, 117);
+}
+
+.main {
+    width: calc(100vw - 30px);
+    height: calc(100vh - 30px);
+    overflow: hidden;
+    border: solid;
+    border-radius: 10px;
+    border-color: #38af2f72;
+    color: white;
+}
+
+.player_heads {
+    position: absolute;
+    width: 100px;
+    height: 100px;
+    text-align: center;
+    font-family: 'Gill Sans', 'Gill Sans MT', Calibri, 'Trebuchet MS', sans-serif;
+    font-size: 20px;
+}
+
+.name {
+    background-color: rgba(0, 0, 0, 0.5);
+}
+
+.head {
+    display: block;
+    margin-left: auto;
+    margin-right: auto;
+}
+
+.head>img {
+    image-rendering: pixelated;
+
+    position: relative;
+}
+
+.head0 {
+    top: 0px;
+    left: 0px;
+    scale: 6;
+}
+.head1 {
+    top: 0px;
+    left: -8px;
+    scale: 7;
+}
