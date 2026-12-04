@@ -4,12 +4,13 @@ using StreamerHeads.Twitch;
 using StreamerHeads.UI;
 using System.Collections.ObjectModel;
 using System.Windows;
+using System.Windows.Threading;
 
 namespace StreamerHeads;
 
 public partial class App : Application
 {
-    private static Dictionary<string, CommandHandler> COMMANDS_TYPS = new Dictionary<string, CommandHandler>()
+    private static readonly Dictionary<string, CommandHandler> COMMANDS_TYPS = new()
     {
         {":skin", SkinsGrabber.SkinCommandHandle},
     };
@@ -17,8 +18,7 @@ public partial class App : Application
     private static TwitchBotContainer bot = new TwitchBotContainer();
     private static OverlayServer server = new OverlayServer();
     private static CancellationTokenSource serverCheckTask = new CancellationTokenSource();
-    private static MainWindow window = null;
-
+    private static MainWindow? window = null;
 
     public static void Log(string message)
     {
@@ -47,26 +47,49 @@ public partial class App : Application
     {
         App.window = window;
         _ = MonitorAsync(serverCheckTask.Token);
-        new Task(async () =>
+        _ = StartComponentsAsync();
+    }
+
+    private static async Task StartComponentsAsync()
+    {
+        try
         {
-            App.Log("Loading commands...");
+            Log("Loading commands...");
             LoadCommands();
 
-
-            App.Log("Start component init:");
+            Log("Start component init:");
             await bot.Init();
             SkinsGrabber.Init();
             server.Init();
-        }).Start();
+        }
+        catch (Exception ex) { Error($"Startup failed: {ex}"); }
     }
+
+    protected override void OnStartup(StartupEventArgs e)
+    {
+        TaskScheduler.UnobservedTaskException += (s, e) => {
+            MessageBox.Show($"Произошла непредвиденная ошибка: {e.Exception.Message}\n{e.Exception.StackTrace}", "Ошибка",
+                                                                MessageBoxButton.OK, MessageBoxImage.Error);
+        };
+        DispatcherUnhandledException += (s, e) => {
+            MessageBox.Show($"Произошла непредвиденная ошибка: {e.Exception.Message}\n{e.Exception.StackTrace}", "Ошибка",
+                                                                MessageBoxButton.OK, MessageBoxImage.Error);
+            e.Handled = true;
+        };
+
+        base.OnStartup(e);
+    }
+
     protected override void OnExit(ExitEventArgs e)
     {
+        serverCheckTask.Cancel();
+        serverCheckTask.Dispose();
         bot.Stop();
         server.Stop();
-        serverCheckTask.Cancel();
 
         base.OnExit(e);
     }
+
 
     private static CommandHandler GetCommandHandler(string value)
     {
@@ -76,36 +99,33 @@ public partial class App : Application
 
     public static void SaveCommands(ObservableCollection<CommandEntry> arr)
     {
-        CommandEntryControler.Save(arr);
-
-        var d = new Dictionary<string, CommandHandler>(StringComparer.OrdinalIgnoreCase);
-        foreach (CommandEntry entry in arr) {
-            CommandHandler h = GetCommandHandler(entry.Action);
-            foreach (var a in entry.Aliases.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-            {
-                d[a] = h;
-                App.Log($"\t| {a} added");
-            }
-        }
+        CommandEntryController.Save(arr);
+        var d = BuildHandlers(arr);
         bot.SetCommands(d);
     }
 
     public static void LoadCommands()
     {
-        var arr = CommandEntryControler.Load();
-        var d = new Dictionary<string, CommandHandler>(StringComparer.OrdinalIgnoreCase);
+        var arr = CommandEntryController.Load();
+        var d = BuildHandlers(arr);
+        bot.SetCommands(d);
+    }
 
-        foreach (CommandEntry entry in arr)
+    private static Dictionary<string, CommandHandler> BuildHandlers(IEnumerable<CommandEntry> entries)
+    {
+        var d = new Dictionary<string, CommandHandler>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in entries)
         {
-            CommandHandler h = GetCommandHandler(entry.Action);
-            window.AddNewCommand(entry.Aliases, entry.Action);
-            foreach (var a in entry.Aliases.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            var handler = GetCommandHandler(entry.Action);
+            foreach (var alias in entry.Aliases.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             {
-                d[a] = h;
-                App.Log($"\t| {a} added");
+                if (!d.TryAdd(alias, handler))
+                    Error($"Alias '{alias}' is duplicated, the first definition is used");
+                else
+                    Log($"\t| {alias} added");
             }
         }
-        bot.SetCommands(d);
+        return d;
     }
 
     public async static Task<int[]> SendSkin(string user, ReplySender reply)
@@ -115,7 +135,10 @@ public partial class App : Application
 
     public static void ShowSettingsError(string message) { window.ShowSettingsError(message); }
 
-    public static void applyNewTwitchToken(string token) { new Task(async () => await bot.Reconnect(token)).Start(); }
+    public static async Task applyNewTwitchToken(string token) {
+        try { await bot.Reconnect(token); }
+        catch (Exception ex) { ShowSettingsError(ex.Message); }
+    }
 
     private static async Task MonitorAsync(CancellationToken ct)
     {
@@ -126,9 +149,11 @@ public partial class App : Application
             {
                 bool twitch = bot.isConnected();
                 bool web = server.IsRunning();
-                window.UpdateStatuses(twitch, web);
+                if (window!=null)
+                    window.UpdateStatuses(twitch, web);
             }
         }
         catch (OperationCanceledException) { }
+        catch (Exception ex) { App.Error($"[Monitor] Monitoring exception: {ex.Message}"); }
     }
 }

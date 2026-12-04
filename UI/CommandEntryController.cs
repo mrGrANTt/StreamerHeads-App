@@ -4,7 +4,7 @@ using System.IO;
 
 namespace StreamerHeads.UI
 {
-    public class CommandEntryControler
+    public class CommandEntryController
     {
         private static string COMMANDS_PATH = Path.Combine(AppContext.BaseDirectory, "commands.json");
         private static string DEFAULT_COMMANDS = "[{\"Aliases\":\"new_command nk test\",\"Action\":\"Test message\"},{\"Aliases\":\"skin скин sk\",\"Action\":\":skin\"}]";
@@ -59,7 +59,7 @@ namespace StreamerHeads.UI
 
         public override bool Equals(object? obj)
         {
-            if (obj == null || obj is not CommandEntryControler) return false;
+            if (obj == null || obj is not CommandEntryController) return false;
             return ((CommandEntry) obj).Id == Id;
         }
 

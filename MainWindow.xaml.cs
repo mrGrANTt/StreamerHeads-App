@@ -162,10 +162,10 @@ namespace StreamerHeads
 
         // SETTINGS
 
-        private void ApplyTokenButton_Click(object sender, RoutedEventArgs e)
+        private async void ApplyTokenButton_Click(object sender, RoutedEventArgs e)
         {
+            await App.applyNewTwitchToken(TwitchTokenBox.Text);
             SettingsErrorText.Text = "";
-            App.applyNewTwitchToken(TwitchTokenBox.Text);
         }
 
         public void ShowSettingsError(string message)
