@@ -331,9 +331,15 @@
 
                                 <TextBlock 
                                            FontSize="12"
-                                           Margin="0,8,0,0"><Hyperlink NavigateUri="http://localhost:8080"
+                                           Margin="0,8,0,0">
+                                    <Hyperlink x:Name="LocalhostLink"
+                                               NavigateUri="http://localhost:8080"
                                                Foreground="{StaticResource MutedBrush}"
-                                               Click="OpenLink"><Run Text="localhost:8080"/></Hyperlink></TextBlock>
+                                               Click="OpenLink">
+                                        <Run Text="localhost:PORT"
+                                             x:Name="LocalhostShowcase"/>
+                                    </Hyperlink>
+                                </TextBlock>
 
                             </StackPanel>
 

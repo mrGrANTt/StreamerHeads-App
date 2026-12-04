@@ -1,4 +1,3 @@
-
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.FileProviders;
@@ -22,12 +21,16 @@ namespace StreamerHeads.Overlay
 
         public void Init()
         {
-            _ = StartAsync();
+            StartAsync().Wait(TimeSpan.FromSeconds(3));
         }
 
         public void Stop()
         {
-            _ = StopAsync();
+            StopAsync().Wait(TimeSpan.FromSeconds(3));
+        }
+        public bool IsRunning()
+        {
+            return _clients.Count > 0;
         }
 
         private async Task StartAsync()
@@ -46,12 +49,9 @@ namespace StreamerHeads.Overlay
 
                 WebApplicationBuilder builder = WebApplication.CreateBuilder();
 
-                builder.Logging.ClearProviders();
-                builder.Logging.AddConsole();
-
                 builder.Logging.SetMinimumLevel(LogLevel.Warning);
 
-                builder.WebHost.UseUrls("http://localhost:8080");
+                builder.WebHost.UseUrls($"http://localhost:{App.GetPort()}");
 
                 _app = builder.Build();
 
@@ -78,8 +78,8 @@ namespace StreamerHeads.Overlay
                 await _app.StartAsync();
 
                 App.Success("\t| HTTP server started!");
-                App.Log("\t| Address: http://localhost:8080");
-                App.Log("\t| WebSocket: ws://localhost:8080/ws");
+                App.Log($"\t| Address: http://localhost:{App.GetPort()}");
+                App.Log($"\t| WebSocket: ws://localhost:{App.GetPort()}/ws");
             }
             catch (Exception ex)
             {
@@ -151,13 +151,11 @@ namespace StreamerHeads.Overlay
                         if (result.MessageType == WebSocketMessageType.Close)
                         {
                             App.Log("[Overlay:WS] Client requested disconnection.");
+                            await socket.CloseAsync( WebSocketCloseStatus.NormalClosure, "Client closed", CancellationToken.None);
                             break;
                         }
 
-                        App.Log(
-                            $"[Overlay:WS] Received message: {result.MessageType}, " +
-                            $"{result.Count} bytes."
-                        );
+                        App.Log($"[Overlay:WS] Received message: {result.MessageType}, {result.Count} bytes.");
                     }
                 }
                 catch (OperationCanceledException)
@@ -181,7 +179,7 @@ namespace StreamerHeads.Overlay
             });
         }
 
-        public async Task BroadcastSkinAsync(string user, Twitch.ReplaySender reply)
+        public async Task<int[]> BroadcastSkinAsync(string user, Twitch.ReplySender reply)
         {
             string message = JsonSerializer.Serialize(new
             {
@@ -197,71 +195,62 @@ namespace StreamerHeads.Overlay
             if (_clients.IsEmpty)
             {
                 App.Log("[Overlay:WS] No connected clients. Message not sent.");
-                return;
+                return [0, 0];
             }
 
-            int sentCount = 0;
-            int failedCount = 0;
+            var clients = _clients.ToArray();
 
-            foreach (var client in _clients)
-            {
-                WebSocket socket = client.Key;
-                SemaphoreSlim sendLock = client.Value;
+            var tasks = clients.Select(client =>
+                SendToClientAsync(client.Key, client.Value, bytes, user)
+            );
 
-                if (socket.State != WebSocketState.Open)
-                {
-                    App.Log("[Overlay:WS] Skipping inactive client.");
-                    continue;
-                }
+            int[] results = await Task.WhenAll(tasks);
 
-                await sendLock.WaitAsync();
-
-                try
-                {
-                    if (socket.State == WebSocketState.Open)
-                    {
-                        await socket.SendAsync(
-                            new ArraySegment<byte>(bytes),
-                            WebSocketMessageType.Text,
-                            true,
-                            CancellationToken.None
-                        );
-
-                        sentCount++;
-
-                        App.Log($"[Overlay:WS] Message sent to client. User: {user}");
-                    }
-                }
-                catch (WebSocketException ex)
-                {
-                    failedCount++;
-
-                    App.Error($"[Overlay:WS] Failed to send message: {ex.Message}");
-                }
-                catch (Exception ex)
-                {
-                    failedCount++;
-
-                    App.Error($"[Overlay:WS] Unexpected sending error: {ex}");
-                }
-                finally
-                {
-                    sendLock.Release();
-                }
-            }
+            int sentCount = results.Count(x => x == 1);
+            int failedCount = results.Count(x => x == -1);
 
             App.Success(
                 $"[Overlay:WS] Broadcast finished. " +
                 $"Sent: {sentCount}, Failed: {failedCount}"
             );
 
-            if (sentCount > 0)
+            return [sentCount, failedCount];
+        }
+        private async Task<int> SendToClientAsync(WebSocket socket, SemaphoreSlim sendLock, byte[] bytes, string user)
+        {
+            if (socket.State != WebSocketState.Open)
             {
-                reply.Invoke("✅ Голова успешно добавлена!");
+                App.Log("[Overlay:WS] Skipping inactive client.");
+                return 0;
             }
-            else
+
+            await sendLock.WaitAsync();
+
+            try
             {
-                reply.Invoke("💢 Не удалось добавить голову на экран. Попробуйте ещё раз!");
+                if (socket.State != WebSocketState.Open)
+                {
+                    App.Log("[Overlay:WS] Client disconnected before sending.");
+                    return 0;
+                }
+
+                await socket.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, CancellationToken.None);
+                App.Log($"[Overlay:WS] Message sent to client. User: {user}");
+                return 1;
+            }
+            catch (WebSocketException ex)
+            {
+                App.Error($"[Overlay:WS] Failed to send message: {ex.Message}");
+                return -1;
+            }
+            catch (Exception ex)
+            {
+                App.Error($"[Overlay:WS] Unexpected sending error: {ex}");
+                return -1;
+            }
+            finally
+            {
+                sendLock.Release();
             }
         }
     }

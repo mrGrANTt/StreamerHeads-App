@@ -17,6 +17,8 @@ namespace StreamerHeads
         public MainWindow()
         {
             InitializeComponent();
+            LocalhostLink.NavigateUri = new Uri($"http://localhost:{App.GetPort()}");
+            LocalhostShowcase.Text = $"http://localhost:{App.GetPort()}";
             DataContext = this;
             App.StartupBackend(this);
         }
@@ -85,15 +87,17 @@ namespace StreamerHeads
                 LogsRichTextBox.Document.ContentEnd
             ).Text.TrimEnd();
 
-            File.Create(logFile).Close();
             File.WriteAllText(logFile, logs);
             App.Success($"New logs file saved. Name: {logFile}");
         }
 
         public void AddLog(string message, string type = "LOG")
         {
-            Dispatcher.Invoke(() =>
+            Dispatcher.InvokeAsync(() =>
             {
+                while (LogsRichTextBox.Document.Blocks.Count > 1000)
+                    LogsRichTextBox.Document.Blocks.Remove(LogsRichTextBox.Document.Blocks.FirstBlock);
+
                 Color color = type switch
                 {
                     "SUCCESS" => Color.FromRgb(74, 222, 128),
@@ -119,14 +123,17 @@ namespace StreamerHeads
 
         // LOGS SCROLLER
 
+        private ScrollViewer? scrollViewer = null;
+
         private bool IsAtBottom(RichTextBox box)
         {
-            var scroll = GetScrollViewer(box);
+            if (scrollViewer == null)
+                scrollViewer = GetScrollViewer(box);
 
-            if (scroll == null)
+            if (scrollViewer == null)
                 return true;
 
-            return scroll.VerticalOffset >= scroll.ScrollableHeight - 1;
+            return scrollViewer.VerticalOffset >= scrollViewer.ScrollableHeight - 1;
         }
 
         private ScrollViewer? GetScrollViewer(DependencyObject obj)
@@ -158,12 +165,12 @@ namespace StreamerHeads
         private void ApplyTokenButton_Click(object sender, RoutedEventArgs e)
         {
             SettingsErrorText.Text = "";
-            App.applyNewTwitchTocken(TwitchTokenBox.Text);
+            App.applyNewTwitchToken(TwitchTokenBox.Text);
         }
 
         public void ShowSettingsError(string message)
         {
-            Dispatcher.Invoke(() =>
+            Dispatcher.InvokeAsync(() =>
             {
                 SettingsErrorText.Text = message;
                 if (string.IsNullOrEmpty(message)) TwitchTokenBox.Text = "";
@@ -172,18 +179,26 @@ namespace StreamerHeads
 
 
         // STATUS BARS
-        public void updateTwitchStatus(bool status) { updateStatus(TwitchStatusText, status); }
-        public void updateServerStatus(bool status) { updateStatus(WebServerStatusText, status); }
-        public void updateAllStafStatus(bool status) { updateStatus(AppStatusText, status); }
+        public void UpdateStatuses(bool twitch, bool server)
+        {
+            updateTwitchStatus(twitch);
+            updateServerStatus(server);
+            updateAllStafStatus(twitch && server);
+        }
+        private void updateTwitchStatus(bool status) { updateStatus(TwitchStatusText, status); }
+        private void updateServerStatus(bool status) { updateStatus(WebServerStatusText, status); }
+        private void updateAllStafStatus(bool status) { updateStatus(AppStatusText, status); }
 
         private void updateStatus(TextBlock text, bool status)
         {
-
-            Dispatcher.Invoke(() =>
+            Dispatcher.InvokeAsync(() =>
             {
-                text.Text = status ? "● Processed" : "● Not Processed";
-                if (TryFindResource(status ? "SuccessBrush" : "ErrorBrush") is Brush brush)
-                    text.Foreground = brush;
+                string newText = status ? "● Processed" : "● Not Processed";
+                if (!newText.Equals(text.Text)){
+                    text.Text = newText;
+                    if (TryFindResource(status ? "SuccessBrush" : "ErrorBrush") is Brush brush)
+                        text.Foreground = brush;
+                }
             });
         }
 
@@ -203,7 +218,7 @@ namespace StreamerHeads
 
         public void AddNewCommand(string alias, string action)
         {
-            Dispatcher.Invoke(() =>
+            Dispatcher.InvokeAsync(() =>
             {
                 Commands.Add(new CommandEntry
                 {
@@ -216,7 +231,7 @@ namespace StreamerHeads
 
         private void RemoveCommand(object sender, RoutedEventArgs e)
         {
-            Dispatcher.Invoke(() =>
+            Dispatcher.InvokeAsync(() =>
             {
                 if (sender is Button button &&
                     button.Tag is CommandEntry command)

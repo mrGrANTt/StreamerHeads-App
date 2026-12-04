@@ -3,17 +3,19 @@ using StreamerHeads.Skins;
 using StreamerHeads.Twitch;
 using StreamerHeads.UI;
 using System.Collections.ObjectModel;
-using System.Data;
-using System.Net.Http;
 using System.Windows;
 
 namespace StreamerHeads;
 
 public partial class App : Application
 {
-    private static TwitchBotConteiner bot = new TwitchBotConteiner();
+    private static Dictionary<string, CommandHandler> COMMANDS_TYPS = new Dictionary<string, CommandHandler>()
+    {
+        {":skin", SkinsGrabber.SkinCommandHandle},
+    };
+
+    private static TwitchBotContainer bot = new TwitchBotContainer();
     private static OverlayServer server = new OverlayServer();
-    private static readonly HttpClient _client = new HttpClient { Timeout = TimeSpan.FromSeconds(2) };
     private static CancellationTokenSource serverCheckTask = new CancellationTokenSource();
     private static MainWindow window = null;
 
@@ -31,6 +33,8 @@ public partial class App : Application
         sendMSG(message, "SUCCESS");
     }
 
+    public static int GetPort() { return 8080; }
+
     private static void sendMSG(string message, string n)
     {
         if (window != null)
@@ -42,7 +46,7 @@ public partial class App : Application
     public static void StartupBackend(MainWindow window)
     {
         App.window = window;
-        new Task(async () => await checkProcessorsStatus(), serverCheckTask.Token).Start();
+        _ = MonitorAsync(serverCheckTask.Token);
         new Task(async () =>
         {
             App.Log("Loading commands...");
@@ -64,77 +68,67 @@ public partial class App : Application
         base.OnExit(e);
     }
 
-    public static void SaveCommands(ObservableCollection<CommandEntry> a)
+    private static CommandHandler GetCommandHandler(string value)
     {
-        CommandEntry.Save(a);
-        bot.ClearCommands();
-        foreach (CommandEntry e in a)
-            bot.addCommand(GetCommandHendler(e.Action), e.Aliases.Split(" "));
+        if (value.Length > 0 && value[0] == ':' && COMMANDS_TYPS.ContainsKey(value)) return COMMANDS_TYPS[value];
+        return async (user, args, reply) => reply.Invoke(value);
+    }
+
+    public static void SaveCommands(ObservableCollection<CommandEntry> arr)
+    {
+        CommandEntryControler.Save(arr);
+
+        var d = new Dictionary<string, CommandHandler>(StringComparer.OrdinalIgnoreCase);
+        foreach (CommandEntry entry in arr) {
+            CommandHandler h = GetCommandHandler(entry.Action);
+            foreach (var a in entry.Aliases.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                d[a] = h;
+                App.Log($"\t| {a} added");
+            }
+        }
+        bot.SetCommands(d);
     }
 
     public static void LoadCommands()
     {
-        var a = CommandEntry.Load();
-        foreach (CommandEntry e in a) {
-            bot.addCommand(GetCommandHendler(e.Action), e.Aliases.Split(" "));
-            window.AddNewCommand(e.Aliases, e.Action);
+        var arr = CommandEntryControler.Load();
+        var d = new Dictionary<string, CommandHandler>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (CommandEntry entry in arr)
+        {
+            CommandHandler h = GetCommandHandler(entry.Action);
+            window.AddNewCommand(entry.Aliases, entry.Action);
+            foreach (var a in entry.Aliases.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                d[a] = h;
+                App.Log($"\t| {a} added");
+            }
         }
+        bot.SetCommands(d);
     }
 
-    private static CommandHandler GetCommandHendler(string value)
+    public async static Task<int[]> SendSkin(string user, ReplySender reply)
     {
-        switch (value) {
-            case ":skin": return SkinsGrabber.SkinCommandHandle;
-            default: return (user, args, reply) => reply.Invoke(value);
-        };
-    }
-
-    public static void SendSkin(string user, ReplaySender reply)
-    {
-        new Task(async () => await server.BroadcastSkinAsync(user, reply)).Start(); 
+        return await server.BroadcastSkinAsync(user, reply); 
     }
 
     public static void ShowSettingsError(string message) { window.ShowSettingsError(message); }
 
-    public static void applyNewTwitchTocken(string token) { new Task(async () => await bot.Reconnect(token)).Start(); }
+    public static void applyNewTwitchToken(string token) { new Task(async () => await bot.Reconnect(token)).Start(); }
 
-    private static async Task checkProcessorsStatus()
+    private static async Task MonitorAsync(CancellationToken ct)
     {
-        bool b1= bot.isConnected(), b2 = false;
-
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
         try
         {
-            HttpResponseMessage response = await _client.GetAsync("http://localhost:8080/test");
-            if (!response.IsSuccessStatusCode)
-                b2=false;
-            else
+            while (await timer.WaitForNextTickAsync(ct))
             {
-                string content = await response.Content.ReadAsStringAsync();
-                b2 = content.Trim() == "online";
+                bool twitch = bot.isConnected();
+                bool web = server.IsRunning();
+                window.UpdateStatuses(twitch, web);
             }
         }
-        catch (HttpRequestException)
-        {
-            b2 = false;
-        }
-        catch (TaskCanceledException)
-        {
-            b2 = false;
-        }
-        catch (Exception ex)
-        {
-            App.Error($"[HealthCheck] Ошибка при проверке сервера: {ex.Message}");
-
-            b2 = false;
-        }
-        finally
-        {
-            window.updateTwitchStatus(b1);
-            window.updateServerStatus(b2);
-            window.updateAllStafStatus(b1&&b2);
-
-            await Task.Delay(1000);
-            await checkProcessorsStatus();
-        }
+        catch (OperationCanceledException) { }
     }
 }
